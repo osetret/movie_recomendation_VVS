@@ -1,8 +1,7 @@
 # first version for recommendation system
 import sys
 from catalog import load_films
-from recommender import pick_film, build_film_vector, build_taste_vector, cosine_similarity, search_by_mood, search_by_genre
-
+from recommender import pick_film, build_film_vector, build_taste_vector, cosine_similarity, search_by_mood, search_by_genre, build_taste_from_ratings, search_by_profile
 # тестовые данные для вывода просто в терминал
 if len(sys.argv) < 2:
     print('Надо указать путь к БД')
@@ -14,6 +13,11 @@ films = load_films(db_path)
 friends = {
     'Аня': ['action', 'comedy'],
     'Борис': ['drama'],
+}
+
+demo_ratings = {
+    2: 1,  # Jumanji (1995)
+    3: 3,  # Grumpier Old Men (1995)
 }
 
 wanted_moods = ['динамичный']
@@ -35,8 +39,22 @@ if len(genre_results[:3]) == 0:
     print('Ничего не найднено')
 else:
     for result in genre_results[:3]:
-        movie = result['film']
-        title = movie['title']
+        film = result['film']
+        title = film['title']
+        score = result['score']
+        print(title, score)
+films_by_id = {}
+for film in films:
+    film_id = film['id']
+    films_by_id[film_id] = film 
+profile = build_taste_from_ratings(demo_ratings, films_by_id)
+profile_results = search_by_profile(films, profile, demo_ratings)
+if len(profile_results[:3]) == 0:
+    print('Ничего не найдено')
+else:
+    for result in profile_results[:3]:
+        film = result['film']
+        title = film['title']
         score = result['score']
         print(title, score)
 

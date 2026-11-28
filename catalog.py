@@ -12,6 +12,7 @@ def load_films(db_path):
     connection.close()
     tags_by_film = {}
     loaded_films = []
+    # группирование тегов по ID (у фильма несколько строк в БД, нужен список)
     for movie_id, tag in tag_rows:
         if len(tag) == 0:
             continue

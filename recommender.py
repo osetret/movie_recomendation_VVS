@@ -13,6 +13,23 @@ def build_taste_vector(liked_genres):
         taste_vector[genre] = 1
     return taste_vector
 
+def build_taste_from_ratings(ratings, films_by_id):
+    profile = {}
+    if len(ratings) == 0:
+        return {}
+    else:
+        # считаем среднее, так как каждый человек считает оценки по-разному (для одно 3 - плохо, для другого - очень хорошо)
+        average_rating = sum(ratings.values())/len(ratings)
+        for id, rating in ratings.items():
+            weight = rating - average_rating
+            card = films_by_id[id]
+            film_genres = card['genres']
+            for genre in film_genres:
+                genre_weight = profile.get(genre, 0)
+                genre_weight += weight 
+                profile[genre] = genre_weight
+        return profile
+
 def vector_length(weights):
     square_sum = 0
     for weight in weights.values():
@@ -69,6 +86,19 @@ def search_by_genre(films, genres):
         score = score_for_film(film_vector, genres)
         if score > 0:
             results.append({'film': film, 'score': score})
+    results.sort(key=lambda result: result['score'], reverse=True)
+    return results
+
+def search_by_profile(films, profile, ratings):
+    results = []
+    for film in films:
+        if film['id'] in ratings:
+            # пропускаем уже оцененные фильмы
+            continue
+        else:
+            score = cosine_similarity(profile, build_film_vector(film))
+            if score > 0:
+                results.append({'film': film, 'score': score})
     results.sort(key=lambda result: result['score'], reverse=True)
     return results
 
