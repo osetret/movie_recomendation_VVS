@@ -1,7 +1,7 @@
 # first version for recommendation system
 import sys
 from catalog import load_films
-from recommender import pick_film, build_film_vector, build_taste_vector, cosine_similarity, search_by_mood, search_by_genre, build_taste_from_ratings, search_by_profile
+from recommender import pick_film, build_film_vector, build_taste_vector, cosine_similarity, search_by_mood, search_by_genre, build_taste_from_ratings, search_by_profile, rank_for_group, build_group_profile
 # тестовые данные для вывода просто в терминал
 if len(sys.argv) < 2:
     print('Надо указать путь к БД')
@@ -57,5 +57,17 @@ else:
         title = film['title']
         score = result['score']
         print(title, score)
-
 print(selected_film, round(similarity, 3))
+ratings_by_friend = {'Аня': demo_ratings}
+group_profile = build_group_profile(friends, ratings_by_friend, films_by_id)
+rank = rank_for_group(films, group_profile, ['dark', 'funny'])
+for result in rank:
+    film = result['film']
+    title = film['title']
+    scores = result['scores']
+    matched_moods = result['matched_moods']
+    print(title, scores, matched_moods)
+    reasons = result['genre_reasons']
+    for name, reason in reasons.items():
+        if len(reason['positive_genres']) > 0:
+            print(name, reason['positive_genres'])

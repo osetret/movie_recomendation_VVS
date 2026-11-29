@@ -30,6 +30,18 @@ def build_taste_from_ratings(ratings, films_by_id):
                 profile[genre] = genre_weight
         return profile
 
+def build_group_profile(friends, ratings_by_friend, films_by_id):
+    profiles = {}
+    for friend in friends:
+        ratings = ratings_by_friend.get(friend, {})
+        profile = build_taste_from_ratings(ratings, films_by_id)
+        length = vector_length(profile)
+        # при отстутствии оценок или их равенстве смотрим по жанрам
+        if length == 0:
+            profile = build_taste_vector(friends[friend])
+        profiles[friend] = profile
+    return profiles
+
 def vector_length(weights):
     square_sum = 0
     for weight in weights.values():
@@ -59,6 +71,13 @@ def score_for_group(film, friends):
     for name, liked_genres in friends.items():
         score_count = score_for_film(film_vector, liked_genres)
         scores[name] = score_count
+    return scores
+
+def score_for_profiles(film, profiles):
+    scores = {}
+    vector = build_film_vector(film)
+    for name, profile in profiles.items():
+        scores[name] = cosine_similarity(vector, profile)
     return scores
 
 def match_moods(film, moods):
@@ -101,6 +120,40 @@ def search_by_profile(films, profile, ratings):
                 results.append({'film': film, 'score': score})
     results.sort(key=lambda result: result['score'], reverse=True)
     return results
+
+def rank_for_group(films, profiles, wanted_moods):
+    if len(profiles) == 0:
+        return []
+    else:
+        results = []
+        for film in films:
+            scores = score_for_profiles(film, profiles)
+            worst_score = min(scores.values())
+            average_score = sum(scores.values())/len(scores)
+            matched_moods = match_moods(film, wanted_moods)
+            results.append({'film': film, 'scores': scores, 'worst_score': worst_score, 'average_score': average_score, 'matched_moods': matched_moods})
+        # порядок: сначала зритель с самой низкой оценкой(принцип наименьшего недовольста), затем ощущения, потом средний балл
+        results.sort(key=lambda result: (result['worst_score'], len(result['matched_moods']), result['average_score']), reverse=True)
+        top_results = results[:3]
+        for top_result in top_results:
+            genre_reasons = {}
+            for name, profile in profiles.items():
+                genre_reasons[name] = explain_genres(top_result['film'], profile)
+            top_result['genre_reasons'] = genre_reasons
+        return top_results
+
+def explain_genres(film, profile):
+    positive_genres = []
+    negative_genres = []
+    for genre in film['genres']:
+        genre_score = profile.get(genre, 0)
+        if genre_score > 0:
+            positive_genres.append(genre)
+        elif genre_score < 0:
+            negative_genres.append(genre)
+        else:
+            continue
+    return {'positive_genres': positive_genres, 'negative_genres': negative_genres}
 
 def pick_film(films, friends):
     if len(films) == 0 or len(friends) == 0:
