@@ -1,7 +1,8 @@
 # first version for recommendation system
 import sys
-from catalog import load_films
-from recommender import pick_film, build_film_vector, build_taste_vector, cosine_similarity, search_by_mood, search_by_genre, build_taste_from_ratings, search_by_profile, rank_for_group, build_group_profile
+from catalog import load_films, load_filmography
+from recommender import pick_film, build_film_vector, build_taste_vector, cosine_similarity, search_by_mood, search_by_genre, build_taste_from_ratings, search_by_profile, rank_for_group, build_group_profile, find_similar_films
+
 # тестовые данные для вывода просто в терминал
 if len(sys.argv) < 2:
     print('Надо указать путь к БД')
@@ -19,7 +20,15 @@ demo_ratings = {
     2: 1,  # Jumanji (1995)
     3: 3,  # Grumpier Old Men (1995)
 }
-
+def print_similar_films(film, films):
+    watch_also = find_similar_films(film, films)
+    if len(watch_also) > 0:
+        print('Также стоит посмотреть: ')
+        for candidate in watch_also:
+            similar_film = candidate['film']
+            title = similar_film['title']
+            score = candidate['score']
+            print(title, round(score, 3))
 wanted_moods = ['динамичный']
 selected_film = pick_film(films, friends)
 vector = build_film_vector(selected_film)
@@ -57,6 +66,7 @@ else:
         title = film['title']
         score = result['score']
         print(title, score)
+        print_similar_films(film, films)
 print(selected_film, round(similarity, 3))
 ratings_by_friend = {'Аня': demo_ratings}
 group_profile = build_group_profile(friends, ratings_by_friend, films_by_id)
@@ -71,3 +81,5 @@ for result in rank:
     for name, reason in reasons.items():
         if len(reason['positive_genres']) > 0:
             print(name, reason['positive_genres'])
+    print_similar_films(film, films)
+print(load_filmography(db_path, 'nm0000229', 'director'))

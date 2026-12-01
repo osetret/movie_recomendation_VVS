@@ -30,3 +30,36 @@ def load_films(db_path):
         film_card = {'id': id, 'title': title, 'genres': genres, 'moods': tags_by_film.get(id, [])}
         loaded_films.append(film_card)
     return loaded_films
+
+def load_actor_filmography(db_path, actor_id):
+    connection = sqlite3.connect(db_path)
+    # внутри запроса используется DISTINCT, для того, чтобы отбросить те случаи, когда один человек исполняет несколько ролей
+    cursor = connection.execute('''
+        SELECT DISTINCT movies.id, movies.title
+        FROM actors
+        JOIN movies ON actors.id = movies.id
+        WHERE actors.actor_id = ?
+        ORDER BY movies.title, movies.id
+    ''', (actor_id,)).fetchall()
+    connection.close()
+    return cursor
+
+def load_director_filmography(db_path, director_id):
+    connection = sqlite3.connect(db_path)
+    cursor = connection.execute('''
+        SELECT DISTINCT movies.id, movies.title
+        FROM directors
+        JOIN movies ON directors.id = movies.id
+        WHERE directors.director_id = ?
+        ORDER BY movies.title, movies.id
+    ''', (director_id,)).fetchall()
+    connection.close()
+    return cursor
+
+def load_filmography(db_path, person_id, role):
+    if role == 'actor':
+        return load_actor_filmography(db_path, person_id)
+    elif role == 'director':
+        return load_director_filmography(db_path, person_id)
+    else:
+        raise ValueError('такой роли нет')

@@ -155,6 +155,21 @@ def explain_genres(film, profile):
             continue
     return {'positive_genres': positive_genres, 'negative_genres': negative_genres}
 
+def find_similar_films(film, films):
+    results = []
+    vector = build_film_vector(film)
+    for candidate in films:
+        # если не отбросить сам фильм - он окажется в подборке, так как векторы буквально совпадают
+        if candidate['id'] == film['id']:
+            continue
+        candidate_vector = build_film_vector(candidate)
+        score = cosine_similarity(vector, candidate_vector)
+        if score > 0:
+            results.append({'film': candidate, 'score': score})
+    results.sort(key=lambda result: result['score'], reverse=True)
+    return results[:3]
+
+
 def pick_film(films, friends):
     if len(films) == 0 or len(friends) == 0:
         return None
