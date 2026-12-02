@@ -189,3 +189,18 @@ def pick_film(films, friends):
                 film_score = current_score
                 best_film = film
         return best_film
+
+def recommend(films, friends, ratings_by_friend, wanted_moods):
+    films_by_id = {}
+    for film in films:
+        film_id = film['id']
+        films_by_id[film_id] = film
+    profiles = build_group_profile(friends, ratings_by_friend, films_by_id)
+    results = rank_for_group(films, profiles, wanted_moods)
+    for result in results:
+        candidate = result['film']
+        similar_films = find_similar_films(candidate, films)
+        result['similar_films'] = similar_films
+    return results
+            
+            
