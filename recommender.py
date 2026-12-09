@@ -15,6 +15,7 @@ def build_taste_vector(liked_genres):
 
 def build_taste_from_ratings(ratings, films_by_id):
     profile = {}
+    ratings = {film_id: rating for film_id, rating in ratings.items() if film_id in films_by_id}
     if len(ratings) == 0:
         return {}
     else:
@@ -131,6 +132,9 @@ def rank_for_group(films, profiles, wanted_moods):
             worst_score = min(scores.values())
             average_score = sum(scores.values())/len(scores)
             matched_moods = match_moods(film, wanted_moods)
+            has_genre_match = any(score > 0 for score in scores.values())
+            if not has_genre_match and not matched_moods:
+                continue
             results.append({'film': film, 'scores': scores, 'worst_score': worst_score, 'average_score': average_score, 'matched_moods': matched_moods})
         # порядок: сначала зритель с самой низкой оценкой(принцип наименьшего недовольста), затем ощущения, потом средний балл
         results.sort(key=lambda result: (result['worst_score'], len(result['matched_moods']), result['average_score']), reverse=True)
