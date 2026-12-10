@@ -1,5 +1,36 @@
 from nicegui import app, ui
 
+GENRES = {
+    'action': 'Экшен',
+    'adventure': 'Приключения',
+    'animation': 'Анимация',
+    'children': 'Для детей',
+    'comedy': 'Комедия',
+    'crime': 'Криминал',
+    'documentary': 'Документальный',
+    'drama': 'Драма',
+    'fantasy': 'Фэнтези',
+    'film-noir': 'Нуар',
+    'horror': 'Ужасы',
+    'imax': 'IMAX',
+    'musical': 'Мюзикл',
+    'mystery': 'Детектив',
+    'romance': 'Мелодрама',
+    'sci-fi': 'Фантастика',
+    'thriller': 'Триллер',
+    'war': 'Военный',
+    'western': 'Вестерн',
+}
+
+MOODS = {
+    'funny': 'Весёлое',
+    'atmospheric': 'Атмосферное',
+    'suspense': 'Напряжённое',
+    'surreal': 'Сюрреалистичное',
+    'thought-provoking': 'Заставляет задуматься',
+    'quirky': 'Чудаковатое',
+}
+
 # Заглушки API
 
 users_db = {}
@@ -9,6 +40,7 @@ def api_save_rating(username, film_id, score):
     if username not in ratings_db:
         ratings_db[username] = {}
     ratings_db[username][film_id] = score
+    return True
     
 def api_get_ratings(username):
     user_scores = ratings_db.get(username, {})
@@ -20,13 +52,26 @@ def api_delete_rating(username, film_id):
         del ratings_db[username][film_id]
         
 def api_search_person(name, role):
-    if role == 'actor':
-        return [{'id': 1, 'title': f'Фильм 1', 'year': 1991},
-                {'id': 2, 'title': f'Фильм 2', 'year': 1992}]
-    else:
-        return [{'id': 3, 'title': f'Фильм 3', 'year': 1993},
-                {'id': 4, 'title': f'Фильм 4', 'year': 1994}]
-    
+    people_by_role = {
+        'actor': [('actor_1', 'Том Хэнкс'), ('actor_2', 'Том Харди')],
+        'director': [('director_1', 'Стивен Спилберг'), ('director_2', 'Стивен Содерберг')],
+    }
+    query = name.casefold()
+    return [
+        (person_id, full_name)
+        for person_id, full_name in people_by_role.get(role, [])
+        if query in full_name.casefold()
+    ]
+
+def api_get_filmography(person_id, role):
+    demo_filmographies = {
+        ('actor', 'actor_1'): [(1, 'Форрест Гамп (1994)')],
+        ('actor', 'actor_2'): [(2, 'Безумный Макс: Дорога ярости (2015)')],
+        ('director', 'director_1'): [(3, 'Парк юрского периода (1993)')],
+        ('director', 'director_2'): [(4, 'Одиннадцать друзей Оушена (2001)')],
+    }
+    return demo_filmographies.get((role, person_id), [])
+
 def api_get_similar_movies(film_id):
     return [{'id': 1, 'title': f'Похожий фильм 1', 'year': 1995},
             {'id': 2, 'title': f'Похожий фильм 2', 'year': 1996},
@@ -76,7 +121,7 @@ def change_mode(mode):
     app.storage.user['search_mode'] = mode.value
     ui.navigate.to('/')
     
-
+    
 def update_grid_layout(cards_container, link_data):    
     cards_container.classes(remove = 'max-w-2xl max-w-6xl sm:grid-cols-2 lg:grid-cols-4')
     if len(link_data) == 1:
@@ -85,29 +130,57 @@ def update_grid_layout(cards_container, link_data):
         cards_container.classes(add = 'max-w-6xl sm:grid-cols-2 lg:grid-cols-4')
 
 
-
-def add_friend(link_data, cards_container, add_card, label_choice):
+def add_friend(link_data, cards_container, add_card, label_choice, choice_options):
     friends_cnt = len(link_data) + 1
     with cards_container:
         with ui.card().classes('w-full p-4 relative') as card:
-            link_name = ui.input(label='Имя').classes('w-full')
-            link_choice = ui.input(label=label_choice).classes('w-full')
-            pair = (link_name, link_choice)
+            link_name = ui.input(label = 'Имя').classes('w-full')
+            selected_choices = []
+            def toggle_choice(key, button):
+                if key in selected_choices:
+                    selected_choices.remove(key)
+                    button.props(add = 'outline')
+                else:
+                    selected_choices.append(key)
+                    button.props(remove = 'outline')
+            ui.label(label_choice).classes('text-sm font-medium')
+            with ui.row().classes('w-full gap-2 flex-wrap'):
+                for key, label in choice_options.items():
+                    button = ui.button(label).props('outline dense no-caps')
+                    button.on_click(
+                        lambda key = key, button = button: toggle_choice(key, button)
+                    )
+            pair = (link_name, selected_choices)
             link_data.append(pair)
             
             if friends_cnt > 1:
                 close_button = ui.button(icon = 'close', color = 'grey') \
                     .props('flat round dense size=sm') \
                     .classes('absolute top-2 right-2 z-10')
+                def remove_friend():
+                    link_data.remove(pair)
+                    card.delete()
+                    update_grid_layout(cards_container, link_data)
+                close_button.on_click(remove_friend)
 
     add_card.move(cards_container)
     update_grid_layout(cards_container, link_data)
 
 
 def rate_movie(film_id, score):
-    if score:
-        username = app.storage.user.get('username')
-        api_save_rating(username, film_id, score)
+    # Ноль у звёзд означает, что оценка не выбрана
+    if not score:
+        return
+
+    username = app.storage.user.get('username')
+    if not username:
+        ui.notify('Войдите, чтобы оценить фильм.', type = 'warning')
+        return
+
+    if api_save_rating(username, film_id, score):
+        ui.notify(f'Оценка {score}/5 сохранена.', type = 'positive')
+    else:
+        ui.notify('Не удалось сохранить оценку. Попробуйте ещё раз.', type='negative')
     
     
 def user_menu(username):
@@ -123,8 +196,8 @@ def user_menu(username):
                 with ui.row().classes('items-center gap-2'):
                     ui.icon('logout', size = 'xs')
                     ui.label('Выйти')
-
-
+                    
+                    
 def show_personal_recommendations(ratings):
     recommendations = api_get_personal_recommendations(ratings)
     username = app.storage.user.get('username')
@@ -132,6 +205,11 @@ def show_personal_recommendations(ratings):
     
     with ui.dialog() as rec_dialog, ui.card().classes('w-full max-w-lg p-6 gap-3'):
         ui.label('Персональная подборка').classes('text-xl font-bold')
+        # При пустой подборке окно всё равно можно закрыть
+        if not recommendations:
+            ui.label(
+                'Пока нет персональных рекомендаций. Попробуйте оценить больше фильмов.'
+            ).classes('text-gray-500')
         for movie in recommendations:
             current_score = user_ratings.get(movie['id'], 0)
             with ui.card().classes('w-full bg-white border-l-4 border-primary p-3 gap-1'):
@@ -171,14 +249,27 @@ def show_my_ratings():
                     
         ui.button('Закрыть', on_click = dialog.close).classes('w-full mt-2').props('outline')
     dialog.open()
-
+   
 
 def start_search_films(link_data, result_container):
+    result_container.clear()
     friends = {}
-    for name, choice in link_data:
-        name = name.value.strip()
-        choice = [item.strip() for item in choice.value.split(',') if item.strip()]
-        friends[name] = choice 
+
+    for number, (name_input, selected_choices) in enumerate(link_data, start = 1):
+        name = name_input.value.strip() or f'Зритель {number}'
+
+    if name in friends:
+        ui.notify(
+            f'Имя «{name}» повторяется. Укажи разные имена.',
+            type = 'warning',
+        )
+        return
+
+    friends[name] = selected_choices.copy()
+    
+    if not any(friends.values()):
+            ui.notify('Выбери хотя бы один жанр или настроение.', type = 'warning')
+            return
         
     results = [{'id':1, 'title': '1. Toy Story (1995)',
                 'explanation': 'Объяснение'},
@@ -187,10 +278,15 @@ def start_search_films(link_data, result_container):
                {'id':3, 'title': '3. Grumpier Old Men (1995)',
                 'explanation': 'Объяснение'}]
     
+    if not results:
+        with result_container:
+            ui.label(
+                'Фильмы не найдены. Попробуйте выбрать другие жанры или настроения.'
+            ).classes('text-gray-500 text-center w-full')
+        return
     username = app.storage.user.get('username')
     user_ratings = ratings_db.get(username, {})    
-    
-    result_container.clear()
+
     with result_container:
         ui.label('Лучшие фильмы для вашей компании:').classes('text-xl font-bold text-center w-full')
         for movie in results:
@@ -222,39 +318,57 @@ def start_search_films(link_data, result_container):
 
 
 def start_search_person(link_person, role_toggle, result_container):
+    result_container.clear()
     name = link_person.value.strip()
     role = role_toggle.value
-    
+
     if not name:
         ui.notify('Введите имя актёра или режиссёра', type = 'warning')
         return
 
-    movies = api_search_person(name, role)
+    people = api_search_person(name, role)
+
+    with result_container:
+        if not people:
+            ui.label('Персоналии не найдены. Проверьте имя.').classes(
+                'text-gray-500 text-center w-full'
+            )
+            return
+
+        ui.label('Выберите человека').classes('text-lg font-bold')
+        filmography_container = ui.column().classes('w-full')
+
+        with ui.row().classes('w-full gap-2 flex-wrap'):
+            for person_id, full_name in people:
+                ui.button(full_name,
+                          on_click = lambda person_id = person_id, full_name = full_name: (
+                          show_filmography(person_id, full_name, role, filmography_container))
+                ).props('outline')
+
+        # Переносим выдачу под кнопки выбора.
+        filmography_container.move(result_container)
+
+
+def show_filmography(person_id, full_name, role, container):
+    container.clear()
+    movies = api_get_filmography(person_id, role)
     username = app.storage.user.get('username')
     user_ratings = ratings_db.get(username, {})
-    
-    result_container.clear()
-    
-    with result_container:
-        if not movies:
-            ui.label('Фильмы не найдены').classes('text-gray-500 text-center w-full italic')
-        else:
-            with ui.card().classes('w-full p-4 gap-0'):
-                with ui.row().classes('w-full items-center pb-3 border-b'):
-                    ui.label('Фильмография').classes('text-lg font-bold')
-                for movie in movies:
-                    current_score = user_ratings.get(movie['id'], 0)
-                    with ui.row().classes('w-full justify-between items-center py-2.5 border-b last:border-b-0 gap-2'):
-                        with ui.row().classes('items-center gap-2'):
-                            ui.label(movie['title']).classes('text-sm font-medium')
-                            ui.label(str(movie['year'])).classes('text-xs text-gray-500 bg-gray-100 px-2 py-0.5 rounded')
-                        ui.rating(value = current_score,
-                                  max = 5,
-                                  size = 'sm',
-                                  color = 'amber',
-                                  on_change = lambda evaluate, m = movie: rate_movie(m['id'], evaluate.value)
-                        )
 
+    with container:
+        ui.label(f'Фильмография: {full_name}').classes('text-lg font-bold')
+        if not movies:
+            ui.label('Фильмы не найдены').classes('text-gray-500')
+            return
+        for film_id, title in movies:
+            with ui.row().classes('w-full justify-between items-center py-2 border-b'):
+                ui.label(title)
+                ui.rating(value = user_ratings.get(film_id, 0),
+                          max = 5,
+                          color='amber',
+                          on_change = lambda evaluate, film_id = film_id: rate_movie(film_id, evaluate.value),
+                )        
+    
 @ui.page('/')
 def main():
     ui.query('.nicegui-content').classes('p-0 gap-0')
@@ -262,9 +376,10 @@ def main():
     current_mode = app.storage.user.get('search_mode', 'genres')
     if current_mode == 'genres':
         label_choice = 'Предпочитаемые жанры' 
+        choice_options = GENRES
     else:
         label_choice = 'Настроение'
-
+        choice_options = MOODS
     with ui.column().classes('w-full items-center bg-primary text-white pt-4 pb-14 px-4 gap-3'):
         with ui.row().classes('w-full max-w-6xl justify-end h-12 items-center'):
             if current_user:
@@ -311,12 +426,11 @@ def main():
                           on_click = lambda: start_search_person(link_person, role_toggle, result_container)
                           ).classes('w-full')
             result_container = ui.column().classes('w-full max-w-xl')
-
         else:
             link_data = []
             cards_container = ui.grid(columns = None).classes('grid-cols-1 sm:grid-cols-2 gap-4 w-full max-w-2xl mx-auto')
             with cards_container:
-                with ui.card().on('click', lambda: add_friend(link_data, cards_container, add_card, label_choice))\
+                with ui.card().on('click', lambda: add_friend(link_data, cards_container, add_card, label_choice, choice_options))\
                      .classes('w-full border-2 border-dashed border-gray-300 hover:border-primary '
                               'cursor-pointer flex items-center justify-center min-h-[180px] shadow-none') as add_card:
                     with ui.column().classes('items-center gap-1 text-gray-500'):
@@ -327,6 +441,6 @@ def main():
                       ).classes('w-full max-w-xl')
             result_container = ui.column().classes('w-full max-w-xl')
 
-            add_friend(link_data, cards_container, add_card, label_choice)
+            add_friend(link_data, cards_container, add_card, label_choice, choice_options)
 
-ui.run(port = 8085, storage_secret = 'super-secret-key-123')
+ui.run(port = 8085, storage_secret = 'super-secret-key-123')    
