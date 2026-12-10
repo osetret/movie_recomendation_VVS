@@ -1,65 +1,59 @@
-import sqlite3
+import sqlite3 as sq
+from contextlib import closing
+
 
 def load_films(db_path):
-    connection = sqlite3.connect(db_path)
-    cursor = connection.execute('''
-        SELECT id, title, genres FROM movies
-        ORDER BY id
-    ''').fetchall()
-    tag_rows = connection.execute('''
-        SELECT movieId, tag FROM tags
-    ''').fetchall()
-    connection.close()
+    with closing(sq.connect(db_path)) as connection:
+        film_rows = connection.execute('''
+            SELECT id, title, genres FROM movies
+            ORDER BY id
+        ''').fetchall()
+        tag_rows = connection.execute('SELECT movieId, tag FROM tags').fetchall()
+
     tags_by_film = {}
-    loaded_films = []
-    # группирование тегов по ID (у фильма несколько строк в БД, нужен список)
-    for movie_id, tag in tag_rows:
+    for film_id, tag in tag_rows:
         if len(tag) == 0:
             continue
-        else:
-            tag = tag.lower().strip()
-            if movie_id not in tags_by_film:
-                tags_by_film[movie_id] = []    
-            tags_by_film[movie_id].append(tag)
-    for id, title, genres in cursor:
+        if film_id not in tags_by_film:
+            tags_by_film[film_id] = []
+        tags_by_film[film_id].append(tag.lower().strip())
+
+    films = []
+    for film_id, title, genres in film_rows:
         if len(genres) == 0 or genres == '(no genres listed)':
-            genres = []
+            film_genres = []
         else:
-            genres = genres.lower()
-            genres = genres.split('|')
-        film_card = {'id': id, 'title': title, 'genres': genres, 'moods': tags_by_film.get(id, [])}
-        loaded_films.append(film_card)
-    return loaded_films
+            film_genres = genres.lower().split('|')
 
-def load_actor_filmography(db_path, actor_id):
-    connection = sqlite3.connect(db_path)
-    # внутри запроса используется DISTINCT, для того, чтобы отбросить те случаи, когда один человек исполняет несколько ролей
-    cursor = connection.execute('''
-        SELECT DISTINCT movies.id, movies.title
-        FROM actors
-        JOIN movies ON actors.id = movies.id
-        WHERE actors.actor_id = ?
-        ORDER BY movies.title, movies.id
-    ''', (actor_id,)).fetchall()
-    connection.close()
-    return cursor
+        moods = tags_by_film.get(film_id, [])
+        films.append({'id': film_id, 'title': title, 'genres': film_genres, 'moods': moods})
+    return films
 
-def load_director_filmography(db_path, director_id):
-    connection = sqlite3.connect(db_path)
-    cursor = connection.execute('''
-        SELECT DISTINCT movies.id, movies.title
-        FROM directors
-        JOIN movies ON directors.id = movies.id
-        WHERE directors.director_id = ?
-        ORDER BY movies.title, movies.id
-    ''', (director_id,)).fetchall()
-    connection.close()
-    return cursor
 
 def load_filmography(db_path, person_id, role):
     if role == 'actor':
-        return load_actor_filmography(db_path, person_id)
+        table = 'actors'
+        id_column = 'actor_id'
     elif role == 'director':
-        return load_director_filmography(db_path, person_id)
+        table = 'directors'
+        id_column = 'director_id'
     else:
         raise ValueError('такой роли нет')
+
+    # в actors один фильм может встретиться несколько раз, по строке на роль
+    with closing(sq.connect(db_path)) as connection:
+        return connection.execute(f'''
+            SELECT DISTINCT movies.id, movies.title
+            FROM {table}
+            JOIN movies ON {table}.id = movies.id
+            WHERE {table}.{id_column} = ?
+            ORDER BY movies.title, movies.id
+        ''', (person_id,)).fetchall()
+
+
+def load_actor_filmography(db_path, actor_id):
+    return load_filmography(db_path, actor_id, 'actor')
+
+
+def load_director_filmography(db_path, director_id):
+    return load_filmography(db_path, director_id, 'director')
