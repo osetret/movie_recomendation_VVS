@@ -257,15 +257,13 @@ def start_search_films(link_data, result_container):
 
     for number, (name_input, selected_choices) in enumerate(link_data, start = 1):
         name = name_input.value.strip() or f'Зритель {number}'
-
-    if name in friends:
-        ui.notify(
-            f'Имя «{name}» повторяется. Укажи разные имена.',
-            type = 'warning',
-        )
-        return
-
-    friends[name] = selected_choices.copy()
+        if name in friends:
+            ui.notify(
+                f'Имя «{name}» повторяется. Укажи разные имена.',
+                type = 'warning',
+            )
+            return
+        friends[name] = selected_choices.copy()
     
     if not any(friends.values()):
             ui.notify('Выбери хотя бы один жанр или настроение.', type = 'warning')
@@ -437,7 +435,7 @@ def main():
                         ui.icon('person_add', size='md')
                         ui.label('Добавить зрителя').classes('text-sm font-medium')
 
-            ui.button('Найти фильм', on_click = lambda: start_search_films(link_data, result_container),
+            ui.button('Найти фильмы', on_click = lambda: start_search_films(link_data, result_container),
                       ).classes('w-full max-w-xl')
             result_container = ui.column().classes('w-full max-w-xl')
 
