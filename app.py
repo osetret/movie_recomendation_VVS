@@ -1,6 +1,7 @@
+from asyncio import Lock
 from secrets import token_urlsafe
 
-from nicegui import app, ui
+from nicegui import app, run, ui
 
 import database
 import recommender
@@ -21,7 +22,7 @@ GENRES = {
     'imax': 'IMAX',
     'musical': 'Мюзикл',
     'mystery': 'Детектив',
-    'romance': 'Мелодрама',
+    'romance': 'Романтика',
     'sci-fi': 'Фантастика',
     'thriller': 'Триллер',
     'war': 'Военный',
@@ -38,11 +39,9 @@ MOODS = {
 }
 
 
-def saved_scores(username):
-    return {
-        item['id']: item['score']
-        for item in database.api_get_ratings(username)
-    }
+async def saved_scores(username):
+    ratings = await run.io_bound(database.api_get_ratings, username)
+    return {item['id']: item['score'] for item in ratings}
 
 
 def api_get_similar_movies(film_id):
@@ -110,14 +109,14 @@ def group_recommendations(friends, mode):
     return results
 
 
-def login(link_username, link_password):
+async def login(link_username, link_password):
     name = link_username.value.strip()
     password = link_password.value.strip()
     if not name or not password:
         ui.notify('Заполните все поля для входа', type='warning')
         return
 
-    if not database.check_password(name, password):
+    if not await run.io_bound(database.check_password, name, password):
         ui.notify('Неверное имя или пароль', type='negative')
         return
 
@@ -125,14 +124,14 @@ def login(link_username, link_password):
     ui.navigate.to('/')
 
 
-def register(link_username, link_password):
+async def register(link_username, link_password):
     name = link_username.value.strip()
     password = link_password.value.strip()
     if not name or not password:
         ui.notify('Имя и пароль не могут быть пустыми', type='warning')
         return
 
-    if not database.save_user(name, password):
+    if not await run.io_bound(database.save_user, name, password):
         ui.notify('Это имя уже занято, выберите другое', type='negative')
         return
 
@@ -203,7 +202,7 @@ def add_friend(link_data, cards_container, add_card, label_choice, choice_option
     update_grid_layout(cards_container, link_data)
 
 
-def rate_movie(film_id, score):
+async def rate_movie(film_id, score):
     if score not in range(1, 6):
         return
 
@@ -213,10 +212,20 @@ def rate_movie(film_id, score):
         return
 
     score = int(score)
-    if database.api_save_rating(username, film_id, score):
+    if await run.io_bound(database.api_save_rating, username, film_id, score):
         ui.notify(f'Оценка {score}/5 сохранена.', type='positive')
     else:
         ui.notify('Не удалось сохранить оценку. Попробуйте ещё раз.', type='negative')
+
+
+def rating_handler(film_id):
+    rating_lock = Lock()
+
+    async def on_change(event):
+        async with rating_lock:
+            await rate_movie(film_id, event.value)
+
+    return on_change
 
 
 def user_menu(username):
@@ -236,10 +245,10 @@ def user_menu(username):
                     ui.label('Выйти')
 
 
-def show_personal_recommendations(ratings):
+async def show_personal_recommendations(ratings):
     recommendations = api_get_personal_recommendations(ratings)
     username = app.storage.user.get('username')
-    user_ratings = saved_scores(username)
+    user_ratings = await saved_scores(username)
 
     with ui.dialog() as dialog, ui.card().classes('w-full max-w-lg p-6 gap-3'):
         ui.label('Персональная подборка').classes('text-xl font-bold')
@@ -259,28 +268,36 @@ def show_personal_recommendations(ratings):
                         max=5,
                         size='sm',
                         color='amber',
-                        on_change=lambda event, film_id=film_id: rate_movie(film_id, event.value),
+                        on_change=rating_handler(film_id),
                     )
 
         ui.button('Закрыть', on_click=dialog.close).classes('w-full mt-2').props('outline')
     dialog.open()
 
 
-def show_my_ratings():
+async def show_my_ratings():
     username = app.storage.user.get('username')
-    ratings = database.api_get_ratings(username)
+    ratings = await run.io_bound(database.api_get_ratings, username)
+    ratings_lock = Lock()
 
-    def delete_rating(film_id):
-        database.api_delete_rating(username, film_id)
-        dialog.close()
-        show_my_ratings()
+    async def delete_rating(film_id):
+        nonlocal ratings
+        async with ratings_lock:
+            await run.io_bound(database.api_delete_rating, username, film_id)
+            ratings = await run.io_bound(database.api_get_ratings, username)
+            if not dialog.is_deleted and dialog.value:
+                render_ratings.refresh()
 
-    def open_recommendations():
-        dialog.close()
-        show_personal_recommendations(ratings)
+    async def open_recommendations():
+        async with ratings_lock:
+            if dialog.is_deleted or not dialog.value:
+                return
+            dialog.close()
+            current_ratings = ratings
+        await show_personal_recommendations(current_ratings)
 
-    with ui.dialog() as dialog, ui.card().classes('w-full max-w-md p-6 gap-3'):
-        ui.label('Мои оценки').classes('text-xl font-bold')
+    @ui.refreshable
+    def render_ratings():
         if not ratings:
             ui.label('У вас пока нет оценок').classes('text-gray-500')
         else:
@@ -296,11 +313,14 @@ def show_my_ratings():
 
             ui.button('Подобрать для меня', on_click=open_recommendations).classes('w-full mt-2')
 
+    with ui.dialog() as dialog, ui.card().classes('w-full max-w-md p-6 gap-3'):
+        ui.label('Мои оценки').classes('text-xl font-bold')
+        render_ratings()
         ui.button('Закрыть', on_click=dialog.close).classes('w-full mt-2').props('outline')
     dialog.open()
 
 
-def start_search_films(link_data, result_container):
+async def start_search_films(link_data, result_container):
     result_container.clear()
     friends = {}
 
@@ -326,7 +346,9 @@ def start_search_films(link_data, result_container):
         return
 
     username = app.storage.user.get('username')
-    user_ratings = saved_scores(username)
+    user_ratings = await saved_scores(username)
+    if result_container.is_deleted:
+        return
 
     with result_container:
         ui.label('Лучшие фильмы для вашей компании:').classes(
@@ -345,7 +367,7 @@ def start_search_films(link_data, result_container):
                         max=5,
                         size='sm',
                         color='amber',
-                        on_change=lambda event, film_id=film_id: rate_movie(film_id, event.value),
+                        on_change=rating_handler(film_id),
                     )
 
                 similar_movies = api_get_similar_movies(film_id)
@@ -364,7 +386,7 @@ def start_search_films(link_data, result_container):
         ).props('outline')
 
 
-def start_search_person(link_person, role_toggle, result_container):
+async def start_search_person(link_person, role_toggle, result_container):
     result_container.clear()
     name = link_person.value.strip()
     role = role_toggle.value
@@ -373,7 +395,12 @@ def start_search_person(link_person, role_toggle, result_container):
         ui.notify('Введите имя актёра или режиссёра', type='warning')
         return
 
-    people = database.api_search_person(name, role)
+    people = await run.io_bound(database.api_search_person, name, role)
+    if result_container.is_deleted:
+        return
+    if name != link_person.value.strip() or role != role_toggle.value:
+        return
+
     with result_container:
         if not people:
             ui.label('Персоналии не найдены. Проверьте имя.').classes(
@@ -385,8 +412,13 @@ def start_search_person(link_person, role_toggle, result_container):
         people_row = ui.row().classes('w-full gap-2 flex-wrap')
         filmography_container = ui.column().classes('w-full')
         selected = []
+        selection_request = 0
 
-        def toggle_person(person_id, full_name, button):
+        async def toggle_person(person_id, full_name, button):
+            nonlocal selection_request
+            selection_request += 1
+            request = selection_request
+
             if selected:
                 previous_button = selected.pop()
                 previous_button.props(add='outline')
@@ -396,7 +428,10 @@ def start_search_person(link_person, role_toggle, result_container):
 
             selected.append(button)
             button.props(remove='outline')
-            show_filmography(person_id, full_name, role, filmography_container)
+            await show_filmography(
+                person_id, full_name, role, filmography_container,
+                is_current=lambda: request == selection_request,
+            )
 
         with people_row:
             for person_id, full_name in people:
@@ -408,7 +443,7 @@ def start_search_person(link_person, role_toggle, result_container):
                     toggle_person(person_id, full_name, button)
                 )
 
-# в прошлой версии по сортировке апостроф вставал до всех слов, названия были кривыми
+
 def format_filmography_title(title):
     match = re.fullmatch(r'(.+), (The|An|A)( \(\d{4}\))?', title)
     if not match:
@@ -419,14 +454,17 @@ def format_filmography_title(title):
 
     return f'{article} {name}{year or ""}'
 
-def show_filmography(person_id, full_name, role, container):
+
+async def show_filmography(person_id, full_name, role, container, is_current):
     container.clear()
-    movies = database.api_get_filmography(person_id, role)
-    # применение прошлой функции для нормального отображения 
+    movies = await run.io_bound(database.api_get_filmography, person_id, role)
     movies = [(film_id, format_filmography_title(title)) for film_id, title in movies]
     movies.sort(key=lambda movie: movie[1].casefold())
     username = app.storage.user.get('username')
-    user_ratings = saved_scores(username)
+    user_ratings = await saved_scores(username)
+
+    if container.is_deleted or not is_current():
+        return
 
     with container:
         ui.label(f'Фильмография: {full_name}').classes('text-lg font-bold')
@@ -439,16 +477,15 @@ def show_filmography(person_id, full_name, role, container):
                 'w-full bg-white border-l-4 border-l-emerald-500 p-3 gap-1'
             ):
                 ui.label(f'{number}. {title}').classes('text-base font-bold text-gray-900')
-                with ui.row().classes('items-center gap-2'):
+                with ui.row().classes('items-center gap-2 mt-1'):
                     ui.label('Оценить:').classes('text-xs text-gray-500')
                     ui.rating(
                         value=user_ratings.get(film_id, 0),
                         max=5,
                         size='sm',
                         color='amber',
-                        on_change=lambda event, film_id=film_id: rate_movie(film_id, event.value),
+                        on_change=rating_handler(film_id),
                     )
-
 
 
 @ui.page('/')
@@ -467,7 +504,7 @@ def main():
         choice_options = MOODS
 
     with ui.column().classes(f'w-full items-center {background} text-white pt-4 pb-14 px-4 min-h-56'):
-        with ui.row().classes('w-full max-w-6xl justify-end h-12 items-center'):
+        with ui.row().classes('w-full max-w-6xl mx-auto h-12 items-center'):
             if current_user:
                 user_menu(current_user)
         ui.label('Умный поиск фильмов').classes('text-5xl font-bold text-center')
@@ -509,7 +546,13 @@ def main():
             on_change=change_mode,
         ).classes('w-full max-w-xl').props('spread')
 
+        search_lock = Lock()
+
         if current_mode == 'person':
+            async def search_person():
+                async with search_lock:
+                    await start_search_person(link_person, role_toggle, result_container)
+
             with ui.card().classes('w-full max-w-xl p-4 gap-3'):
                 with ui.row().classes('w-full items-center gap-2 no-wrap'):
                     link_person = ui.input(label='Имя актёра/режиссёра').classes('flex-grow')
@@ -519,13 +562,18 @@ def main():
                     ).props('unelevated toggle-color=primary text-color=black')
                 ui.button(
                     'Найти фильмы',
-                    on_click=lambda: start_search_person(link_person, role_toggle, result_container),
+                    on_click=search_person,
                 ).classes('w-full')
 
             result_container = ui.column().classes('w-full max-w-xl')
             return
 
         link_data = []
+
+        async def search_films():
+            async with search_lock:
+                await start_search_films(link_data, result_container)
+
         cards_container = ui.grid(columns=None).classes(
             'grid-cols-1 sm:grid-cols-2 gap-4 w-full max-w-2xl mx-auto'
         )
@@ -544,7 +592,7 @@ def main():
 
         ui.button(
             'Найти фильмы',
-            on_click=lambda: start_search_films(link_data, result_container),
+            on_click=search_films,
         ).classes('w-full max-w-xl')
         result_container = ui.column().classes('w-full max-w-xl')
 
