@@ -4,7 +4,7 @@ from nicegui import app, ui
 
 import database
 import recommender
-
+import re
 
 GENRES = {
     'action': 'Экшен',
@@ -177,7 +177,7 @@ def add_friend(link_data, cards_container, add_card, label_choice, choice_option
             ui.label(label_choice).classes('text-sm font-medium')
             with ui.row().classes('w-full gap-2 flex-wrap'):
                 for key, label in choice_options.items():
-                    button = ui.button(label).props('outline dense no-caps')
+                    button = ui.button(label).props('outline dense no-caps rounded')
                     button.on_click(
                         lambda key=key, button=button: toggle_choice(key, button)
                     )
@@ -250,7 +250,7 @@ def show_personal_recommendations(ratings):
 
         for movie in recommendations:
             film_id = movie['id']
-            with ui.card().classes('w-full bg-white border-l-4 border-primary p-3 gap-1'):
+            with ui.card().classes('w-full bg-white border-l-4 border-l-yellow-500 p-3 gap-1'):
                 ui.label(movie['title']).classes('text-base font-bold text-gray-900')
                 with ui.row().classes('items-center gap-2 mt-1'):
                     ui.label('Оценить:').classes('text-xs text-gray-500')
@@ -284,14 +284,15 @@ def show_my_ratings():
         if not ratings:
             ui.label('У вас пока нет оценок').classes('text-gray-500')
         else:
-            for item in ratings:
-                with ui.row().classes('w-full items-center justify-between border-b pb-2'):
-                    ui.label(f"{item['title']} — {item['score']}/5")
-                    ui.button(
-                        'Удалить',
-                        color='red',
-                        on_click=lambda film_id=item['id']: delete_rating(film_id),
-                    ).props('flat dense')
+            with ui.column().classes('w-full gap-2'):
+                for item in ratings:
+                    with ui.row().classes('w-full items-center justify-between border-b pb-2 last:border-none'):
+                        ui.label(f"{item['title']} — {item['score']}/5")
+                        ui.button(
+                            'Удалить',
+                            color='red',
+                            on_click=lambda film_id=item['id']: delete_rating(film_id),
+                        ).props('flat dense')
 
             ui.button('Подобрать для меня', on_click=open_recommendations).classes('w-full mt-2')
 
@@ -333,7 +334,7 @@ def start_search_films(link_data, result_container):
         )
         for movie in results:
             film_id = movie['id']
-            with ui.card().classes('w-full bg-white border-l-4 border-green-500 p-4 gap-2'):
+            with ui.card().classes('w-full bg-white border-l-4 border-l-emerald-500 p-4 gap-2'):
                 ui.label(movie['title']).classes('text-lg font-bold text-gray-900')
                 ui.label(movie['explanation']).classes('text-sm text-gray-600')
 
@@ -380,23 +381,50 @@ def start_search_person(link_person, role_toggle, result_container):
             )
             return
 
-        ui.label('Выберите человека').classes('text-lg font-bold')
+        ui.label('Уточните, кого вы искали:').classes('text-lg font-bold')
         people_row = ui.row().classes('w-full gap-2 flex-wrap')
         filmography_container = ui.column().classes('w-full')
+        selected = []
+
+        def toggle_person(person_id, full_name, button):
+            if selected:
+                previous_button = selected.pop()
+                previous_button.props(add='outline')
+                if previous_button is button:
+                    filmography_container.clear()
+                    return
+
+            selected.append(button)
+            button.props(remove='outline')
+            show_filmography(person_id, full_name, role, filmography_container)
 
         with people_row:
             for person_id, full_name in people:
-                ui.button(
-                    full_name,
-                    on_click=lambda person_id=person_id, full_name=full_name: show_filmography(
-                        person_id, full_name, role, filmography_container
-                    ),
-                ).props('outline')
+                button = ui.button(full_name).props(
+                    'outline dense no-caps rounded unelevated'
+                ).classes('px-3')
+                button.on_click(
+                    lambda person_id=person_id, full_name=full_name, button=button:
+                    toggle_person(person_id, full_name, button)
+                )
 
+# в прошлой версии по сортировке апостроф вставал до всех слов, названия были кривыми
+def format_filmography_title(title):
+    match = re.fullmatch(r'(.+), (The|An|A)( \(\d{4}\))?', title)
+    if not match:
+        return title
+    name, article, year = match.groups()
+    if name.startswith("'"):
+        name = name[:1] + name[1:2].upper() + name[2:]
+
+    return f'{article} {name}{year or ""}'
 
 def show_filmography(person_id, full_name, role, container):
     container.clear()
     movies = database.api_get_filmography(person_id, role)
+    # применение прошлой функции для нормального отображения 
+    movies = [(film_id, format_filmography_title(title)) for film_id, title in movies]
+    movies.sort(key=lambda movie: movie[1].casefold())
     username = app.storage.user.get('username')
     user_ratings = saved_scores(username)
 
@@ -406,19 +434,27 @@ def show_filmography(person_id, full_name, role, container):
             ui.label('Фильмы не найдены').classes('text-gray-500')
             return
 
-        for film_id, title in movies:
-            with ui.row().classes('w-full justify-between items-center py-2 border-b'):
-                ui.label(title)
-                ui.rating(
-                    value=user_ratings.get(film_id, 0),
-                    max=5,
-                    color='amber',
-                    on_change=lambda event, film_id=film_id: rate_movie(film_id, event.value),
-                )
+        for number, (film_id, title) in enumerate(movies, start=1):
+            with ui.card().classes(
+                'w-full bg-white border-l-4 border-l-emerald-500 p-3 gap-1'
+            ):
+                ui.label(f'{number}. {title}').classes('text-base font-bold text-gray-900')
+                with ui.row().classes('items-center gap-2'):
+                    ui.label('Оценить:').classes('text-xs text-gray-500')
+                    ui.rating(
+                        value=user_ratings.get(film_id, 0),
+                        max=5,
+                        size='sm',
+                        color='amber',
+                        on_change=lambda event, film_id=film_id: rate_movie(film_id, event.value),
+                    )
+
 
 
 @ui.page('/')
 def main():
+    ui.colors(primary='#0e7490')
+    background = 'bg-gradient-to-r from-sky-600 to-teal-500'
     ui.query('.nicegui-content').classes('p-0 gap-0')
     current_user = app.storage.user.get('username')
     current_mode = app.storage.user.get('search_mode', 'genres')
@@ -430,7 +466,7 @@ def main():
         label_choice = 'Настроение'
         choice_options = MOODS
 
-    with ui.column().classes('w-full items-center bg-primary text-white pt-4 pb-14 px-4 gap-3'):
+    with ui.column().classes(f'w-full items-center {background} text-white pt-4 pb-14 px-4 min-h-56'):
         with ui.row().classes('w-full max-w-6xl justify-end h-12 items-center'):
             if current_user:
                 user_menu(current_user)
